@@ -1,0 +1,166 @@
+---
+slug: kage
+index: "03"
+title: "KAGE"
+subtitle: "Full-stack anime collection tracker deployed on Google Cloud Run with strict security isolation"
+summary: "A deployed Next.js 15 + FastAPI + PostgreSQL 16 application engineered with Argon2id, opaque SHA-256 sessions, IDOR 404 isolation, SSRF protection, bulk imports, and scheduled metadata refresh."
+status: "deployed"
+statusLabel: "Deployed full-stack app"
+statusNote: "Containerized with multi-stage non-root Dockerfiles and deployed with Google Cloud Run, Cloud SQL, Artifact Registry, Secret Manager, and Cloud Scheduler (mykage.in)."
+projectType: "Deployed Full-Stack Web App"
+role: "Sole Student Developer"
+layers: ["security", "api"]
+stack: ["Next.js", "TypeScript", "FastAPI", "Pydantic", "SQLAlchemy", "PostgreSQL", "Argon2id", "Docker", "Google Cloud Run", "Cloud SQL", "Artifact Registry", "Pytest"]
+primaryPersistence: "PostgreSQL 16 (Cloud SQL in production, Alembic migrations)"
+reliabilityMechanism: "Argon2id + SHA-256 sessions, IDOR 404 scoping, SSRF blocklist, non-destructive conflict guard"
+testsSummary: "30 unit & integration tests (Pytest)"
+repoUrl: "https://github.com/Manohar005-PY/anime_watch_list"
+liveUrl: "https://mykage.in/"
+labAnchors: []
+keyMetrics:
+  - label: "Automated tests"
+    value: "30 tests"
+    context: "Unit & integration Pytest suite covering auth, CRUD, IDOR, SSRF, import, and refresh"
+  - label: "Metadata refresh schedule"
+    value: "Every 6h"
+    context: "Cloud Scheduler cron (0 */6 * * *) guarded by X-Scheduler-Token"
+  - label: "Argon2id parameters"
+    value: "64 MB / t=3"
+    context: "Memory-hard hashing (m=65536, t=3, p=4) via argon2-cffi"
+diagramId: "kage"
+toc:
+  - id: "overview"
+    label: "Overview"
+  - id: "architecture"
+    label: "Cloud Run architecture"
+  - id: "security"
+    label: "Security & threat model"
+  - id: "database"
+    label: "Schema & non-destructive refresh"
+  - id: "verification"
+    label: "Testing & deployment"
+  - id: "tradeoffs"
+    label: "Tradeoffs & limitations"
+  - id: "future"
+    label: "Future improvements"
+resumeBullets:
+  - "Built and deployed a full-stack Next.js 15 + FastAPI + PostgreSQL 16 application on Google Cloud Run with Cloud SQL, Artifact Registry, and Secret Manager."
+  - "Implemented Argon2id password hashing, SHA-256 hashed HttpOnly session cookies, strict per-user IDOR isolation (404), and SSRF validation blocking private/metadata IPs."
+  - "Engineered plain-text/CSV bulk imports with Kitsu JSON:API season disambiguation and a 6-hour Cloud Scheduler metadata refresh with non-destructive conflict preservation."
+  - "Wrote 30 unit and integration tests covering authentication, episode bounds, security isolation, imports, and scheduled refreshes."
+layoutVariant: "strata-band"
+featuredOrder: 3
+---
+
+<section id="overview">
+
+## Overview
+
+KAGE is a personal anime library and progress tracker designed for private collection ownership without ads, social feeds, or noisy templates. Unlike the three backend-only repositories in this atlas, KAGE spans the entire stack — a **Next.js 15+ / React 19 / TypeScript** frontend talking over typed REST contracts to a **FastAPI / SQLAlchemy 2.0 / PostgreSQL 16** backend deployed on **Google Cloud Run**.
+
+Its backend focus is practical web security and non-destructive data automation: preventing IDOR leaks, blocking SSRF poster URLs, hashing passwords and opaque session tokens properly, and refreshing external metadata without overwriting a user's progress.
+
+</section>
+
+<section id="architecture">
+
+## Cloud Run architecture
+
+The repository includes complete GCP deployment manifests under `deploy/gcp/` (`cloudrun-backend.yaml`, `cloudrun-frontend.yaml`, `release-migration-job.yaml`, `cloud-scheduler-refresh.yaml`, `setup-gcp.sh`) and keyless GitHub Actions CI/CD using **Workload Identity Federation**.
+
+<DiagramEmbed id="kage" />
+
+- **Ingress & Services:** `kage-web` (Next.js standalone container on port `3000`) and `kage-api` (FastAPI container on port `8000`) scale to zero when idle.
+- **Data & Secrets:** Managed **Cloud SQL (PostgreSQL 16)** paired with **Secret Manager** (`KAGE_DATABASE_URL`, `KAGE_SECRET_KEY`, `KAGE_SCHEDULER_SECRET_TOKEN`) and a least-privilege runtime service account (`kage-cloudrun-runtime`).
+- **Migrations:** Dedicated Cloud Run migration job (`kage-db-migrate`) executes `alembic upgrade head` before serving traffic.
+- **Open Metadata Integration:** Queries the open **Kitsu JSON:API** (`https://kitsu.io/api/edge/anime`) rather than restricted tracking APIs.
+
+</section>
+
+<section id="security">
+
+## Security & threat model
+
+Security boundaries are enforced at the backend service and schema layers rather than hidden behind frontend checks:
+
+<SpecTable
+  caption="Security controls in KAGE backend & test suite"
+  headers={["Boundary", "Implementation", "Attack mitigated"]}
+  rows={[
+    ["Password storage", "Argon2id (m=65536, t=3, p=4) via argon2-cffi", "GPU/ASIC brute-force cracking of leaked hashes."],
+    ["Session cookies", "256-bit opaque secrets.token_urlsafe(32), stored as SHA-256 hash; HttpOnly, SameSite=Lax, Secure in prod; rotated on login/reset", "Token theft via XSS, raw DB token exposure, session fixation."],
+    ["Ownership isolation (IDOR)", "Identity extracted exclusively from validated session; every query filters WHERE user_id = :authenticated_user_id; returns 404", "Cross-user read/edit/delete and resource ID enumeration."],
+    ["SSRF prevention", "Poster URLs require https://; blocks localhost/127.0.0.1, metadata (169.254.169.254, metadata.google.internal), and RFC 1918 subnets", "Server-side requests targeting internal GCP metadata or private networks."],
+    ["Enumeration defense", "Generic login error and password-reset confirmations", "Email discovery through error message variance."],
+    ["Browser headers & SQLi", "Parameterized SQLAlchemy 2.0 queries, CSP, X-Content-Type-Options: nosniff, X-Frame-Options: DENY", "SQL injection, clickjacking, MIME sniffing."],
+    ["Scheduler endpoint", "POST /api/v1/metadata/refresh/batch guarded by X-Scheduler-Token", "Unauthenticated trigger abuse on batch refresh jobs."]
+  ]}
+/>
+
+</section>
+
+<section id="database">
+
+## Schema & non-destructive refresh
+
+PostgreSQL 16 holds four relational tables with cascading account deletion:
+
+- `users` — Unique email, Argon2id `password_hash`, active/verified flags, preferences JSON.
+- `sessions` — Unique `session_token_hash`, `user_agent`, `ip_address`, `expires_at`, `last_accessed_at`.
+- `password_resets` — Single-use `token_hash`, `expires_at`, `is_used`.
+- `anime_entries` — Unique composite index `(user_id, normalized_title)`, `CHECK` constraints (`watched_episodes >= 0`, `rating` 1–10 when set), genre JSON, timestamps.
+
+### Smart bulk import & disambiguation
+
+Users can paste multiline titles or upload `.txt`/`.csv` files (`title`, `status`, `watched_episodes`, `rating`, `notes`). The matching engine applies Unicode NFKD normalization, sequence similarity scoring, and season-index penalties (separating *Season 1* from *Season 2* and movies from TV series), flagging duplicates with explicit choices: `Skip`, `Update missing metadata only`, or `Merge progress`.
+
+### Non-destructive 6-hour metadata refresh
+
+Google Cloud Scheduler invokes `POST /api/v1/metadata/refresh/batch?limit=50` on cron `0 */6 * * *`. Updates **never reduce or overwrite** a user's `watched_episodes`. If upstream total episodes drop below recorded progress (`watched > new_total`), KAGE sets a `CONFLICT_EPISODES` flag and leaves the user's progress intact.
+
+</section>
+
+<section id="verification">
+
+## Testing & deployment
+
+The backend includes **30 unit and integration tests** (`pytest -v`) across 9 test modules:
+
+- `test_auth.py` — Registration, duplicate email rejection, Argon2id verification, cookie issuance, single-use reset tokens.
+- `test_anime.py` — CRUD, episode boundaries, auto-completion transitions, filtering.
+- `test_security_isolation.py` — Cross-user IDOR blocking across reads/writes/stats, identical titles tracked independently, SSRF URL blocking.
+- `test_csrf_and_origin.py` & `test_settings_and_secrets.py` — Origin/CSRF and config hardening.
+- `test_import.py` — Text/CSV parsing, season disambiguation, duplicate merge modes.
+- `test_metadata_refresh.py` — Non-destructive conflict handling, `X-Scheduler-Token` guard, SSRF re-validation.
+- `test_account.py` & `test_email_recovery.py` — JSON export, cascading account deletion, recovery flow.
+
+### Operational rollback & cost notes
+
+- Cloud Run keeps instant traffic rollback to prior revisions with zero downtime and scales compute to zero when idle.
+- Cloud SQL (`db-custom-1-3840`) runs continuously (~$40–$50/month estimated) with point-in-time recovery; scaling down during idle development keeps costs predictable.
+
+</section>
+
+<section id="tradeoffs">
+
+## Tradeoffs & limitations
+
+- **DB-backed sessions vs stateless JWT:** Storing SHA-256 session hashes in PostgreSQL adds one indexed lookup per authenticated request, traded deliberately for instant server-side revocation on logout, password reset, and compromised sessions.
+- **No external job broker:** A 6-hour Cloud Scheduler HTTP call works well for personal library refreshes without paying to operate Redis or RabbitMQ inside GCP.
+- **External metadata dependency:** Kitsu JSON:API availability and title conventions dictate import quality; ambiguous matches intentionally surface for human confirmation instead of guessing silently.
+
+</section>
+
+<section id="future">
+
+## Future improvements
+
+- Expand end-to-end Playwright browser tests covering import wizard UX and conflict notifications.
+- Add retry/backoff around transient Kitsu rate limits during larger batch refreshes.
+- Optional export/import compatibility with standard watchlist schemas while preserving private-first ownership.
+
+</section>
+
+<Callout tone="neutral" title="Live application">
+KAGE is a deployed full-stack app available at <a href="https://mykage.in/" target="_blank" rel="noreferrer">mykage.in</a>. You can review its security controls above or inspect the full source code on GitHub.
+</Callout>

@@ -1,11 +1,11 @@
-/** @type {import('next').NextConfig} */
-const nextConfig = {
-  output: 'export',
-  trailingSlash: true,
-  allowedDevOrigins: ['192.168.1.106'],
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  reactStrictMode: true,
   images: {
     unoptimized: true,
   },
+  transpilePackages: ["next-mdx-remote"],
 };
 
 export default nextConfig;

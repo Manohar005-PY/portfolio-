@@ -1,0 +1,169 @@
+---
+slug: flowforge
+index: "02"
+title: "FlowForge"
+subtitle: "Distributed background job processor separating PostgreSQL durable state from Redis queue dispatch"
+summary: "An API-driven Python job platform implementing priority scheduling, lease-based worker ownership, heartbeats, retries, and expired-lease recovery across independent workers."
+status: "foundation"
+statusLabel: "In development"
+statusNote: "Core lifecycle, worker leases, retries, priority scheduling, recovery, and tests are implemented; operational hardening is next."
+projectType: "Distributed Systems Foundation"
+role: "Sole Student Developer"
+layers: ["distributed", "api"]
+stack: ["Python", "FastAPI", "PostgreSQL", "Redis", "SQLAlchemy", "Alembic", "Docker", "Docker Compose", "unittest"]
+primaryPersistence: "PostgreSQL (jobs & workers tables, 7 Alembic revisions) + Redis queue"
+reliabilityMechanism: "Lease-based worker ownership, heartbeats, priority selection, expired-lease recovery"
+testsSummary: "6 unittest modules (concurrency, recovery, scheduling, retries, handlers)"
+repoUrl: "https://github.com/Manohar005-PY/FlowForge"
+labAnchors:
+  - id: "exp-01"
+    label: "Simulate lease expiry & recovery"
+    href: "/lab#exp-01"
+keyMetrics: []
+diagramId: "flowforge"
+toc:
+  - id: "overview"
+    label: "Overview"
+  - id: "problem"
+    label: "Problem statement"
+  - id: "architecture"
+    label: "Architecture & state machine"
+  - id: "database"
+    label: "Database schema & leases"
+  - id: "recovery"
+    label: "Lease recovery & testing"
+  - id: "tradeoffs"
+    label: "Tradeoffs & limitations"
+  - id: "future"
+    label: "Future improvements"
+resumeBullets:
+  - "Built an API-driven background job-processing platform with PostgreSQL job lifecycle tracking and Redis queue dispatch across independent workers."
+  - "Implemented priority scheduling, lease-based worker ownership, heartbeats, and retry handling with expired-lease recovery (RecoveryWorker) to reclaim stalled jobs."
+  - "Wrote 6 regression test modules covering worker concurrency, scheduled priorities, retries, handlers, and job state transitions."
+  - "Containerized the API and worker runtime with Docker Compose for repeatable local and test environments."
+layoutVariant: "wide-ledger"
+featuredOrder: 2
+---
+
+<section id="overview">
+
+## Overview
+
+FlowForge is a Python background job-processing foundation designed around one central invariant: **durable execution truth belongs in PostgreSQL, while Redis carries transient dispatch signals.** Separating the two lets multiple independent workers pull work concurrently without losing track of what is queued, running, stalled, retried, or cancelled if a worker process dies mid-task.
+
+**Status:** Active development. Core scheduling, worker ownership, retries, and lease recovery are implemented and tested; deeper operational hardening is next.
+
+</section>
+
+<section id="problem">
+
+## Problem statement
+
+Simple in-process thread pools or bare Redis queues break down once work moves across processes:
+
+- **Silent lost jobs:** If a worker pops a job from memory or a list and gets SIGKILLed, the job vanishes unless durable state tracks ownership and deadlines.
+- **Duplicate execution:** Without lease-based claiming, two polling workers can pick up the same pending job simultaneously.
+- **No visibility into lifecycle:** Callers submitting async work need queryable status, attempt history, results, errors, and safe cancellation.
+- **Head-of-line blocking:** Urgent work gets buried behind bulk low-priority tasks without explicit priority and scheduled-time awareness.
+
+</section>
+
+<section id="architecture">
+
+## Architecture & state machine
+
+FlowForge organizes responsibilities into four layers: API (`app/api/routes/job.py`, `app/schemas/job.py`), application services (`job_service.py`, `scheduler_service.py`, `recovery_service.py`), persistence (`app/models/`, `app/repositroy/job_repository.py`), and execution runtime (`app/redis/queue.py`, `app/worker/worker.py`, `executor.py`, `handlers.py`).
+
+<DiagramEmbed id="flowforge" />
+
+### Exposed job endpoints (`app/api/routes/job.py`)
+
+- `POST /jobs/` — Creates a durable job record and dispatches to Redis via `Queue`.
+- `GET /jobs/?status=&limit=50` — Lists jobs with optional `JOB_STATUS` filtering (`limit` 1–200).
+- `GET /jobs/{job_id}` — Fetches job execution metadata, result JSON, or `404`.
+- `POST /jobs/{job_id}/cancel` — Records cancellation timestamp and reason (`"Cancelled via API"`).
+
+### `JOB_STATUS` enum (`app/models/enum.py`)
+
+Every job moves explicitly through six states: `PENDING`, `QUEUED`, `RUNNING`, `SUCCESS`, `FAILED`, and `CANCELLED`.
+
+</section>
+
+<section id="database">
+
+## Database schema & leases
+
+FlowForge's schema evolved iteratively across **7 Alembic revisions** — starting with the base `jobs` table and adding result/cancellation fields, the `workers` table, `worker_id` foreign key, `lease_expires_at`, and `updated_at`.
+
+<SpecTable
+  caption="SQLAlchemy models (app/models/job.py & app/models/worker.py)"
+  headers={["Table / Column", "Type", "Purpose"]}
+  rows={[
+    ["jobs.id / type / payload", "int PK, str, JSONB", "Identifies job and carries typed handler arguments."],
+    ["jobs.status", "JOB_STATUS enum", "PENDING, QUEUED, RUNNING, SUCCESS, FAILED, or CANCELLED."],
+    ["jobs.priority / scheduled_at", "int (default 0), timestamptz", "Supports priority ordering and deferred execution."],
+    ["jobs.attempt_count / max_retries", "int (default 0 / 5)", "Bounds retry loops before terminal FAILED transition."],
+    ["jobs.idempotency_key", "str nullable, indexed", "Supports deduplicating repeated submissions."],
+    ["jobs.lease_expires_at", "timestamptz nullable", "Deadline after which a stalled RUNNING job can be reclaimed."],
+    ["jobs.worker_id", "UUID FK -> workers.id (SET NULL)", "Links active execution to a registered worker without deleting job history."],
+    ["workers.id / last_heartbeat", "UUID PK, timestamptz", "Tracks active worker registration and liveness pings."]
+  ]}
+/>
+
+</section>
+
+<section id="recovery">
+
+## Lease recovery & testing
+
+`RecoveryService` and `RecoveryWorker` (`app/service/recovery_service.py`) run a dedicated background daemon thread named `flowforge-recovery`:
+
+- **Default lease window:** `lease_seconds = 60`
+- **Default sweep interval:** `interval_seconds = 15` (interruptible via `threading.Event.wait`)
+- **Reclaim policy:** `recover_and_requeue_if_needed()` checks `attempt_count >= max_retries` — marking exhausted jobs `FAILED`, otherwise resetting them to `QUEUED` for retry by healthy workers.
+
+<Callout tone="blue" title="Implementation note">
+<code>RecoveryWorker.run()</code> calls <code>service.recover_expired_jobs()</code> while <code>RecoveryService</code> also defines <code>recover_and_requeue_if_needed()</code>. Consolidating recovery around explicit retry exhaustion is part of the planned hardening work.
+</Callout>
+
+### Regression test suite
+
+All 6 test modules run via `python -m unittest`:
+
+- `tests/test_worker.py` & `tests/test_worker_integration.py` — Worker claim/execute lifecycle and state persistence.
+- `tests/test_executor_handlers.py` — Typed handler registration and dispatch.
+- `tests/test_recovery_service.py` — Expired-lease reclamation and retry/fail routing.
+- `tests/test_multi_worker_concurrency.py` — Independent workers competing without duplicating ownership.
+- `tests/test_scheduled_priority_jobs.py` — Future-scheduled and priority-ordered job selection.
+
+</section>
+
+<section id="tradeoffs">
+
+## Tradeoffs & limitations
+
+- **PostgreSQL polling + Redis dispatch vs full Celery/Kafka:** Building from primitives makes every lock, heartbeat, and lease invariant inspectable and avoids heavy broker configuration while learning distributed execution.
+- **Daemon thread recovery:** Running `RecoveryWorker` in a Python `threading.Thread` keeps local setup lightweight, though multi-replica production deployments need leader election or DB-guarded sweeps so recovery loops do not contend unnecessarily.
+- **Operational hardening pending:** Dead-letter inspection endpoints, structured metrics, backoff jitter policies, and graceful shutdown drain tests are not yet complete.
+- **In-flight cancellation nuance:** Marking a row `CANCELLED` in PostgreSQL records intent; cooperative cancellation inside long-running external handlers requires periodic cancellation checks.
+
+</section>
+
+<section id="future">
+
+## Future improvements
+
+- Configurable exponential backoff + jitter schedules per job type.
+- Unify `RecoveryWorker` sweep around explicit retry-budget exhaustion and structured audit events.
+- Add Prometheus/OpenTelemetry metrics (queue depth, claim latency, lease expiry rate).
+- Harden Redis-down fallback re-dispatch directly from PostgreSQL `PENDING` rows.
+
+</section>
+
+<LabBridge
+  title="Crash Worker A and watch RecoveryWorker reclaim the lease"
+  description="Interactive simulation using FlowForge's JOB_STATUS enum, lease_seconds=60 default, 15s recovery sweep, and Redis queue drop behavior."
+  links={[
+    { label: "Exp 01: FlowForge Lease Simulator", href: "/lab#exp-01" }
+  ]}
+/>

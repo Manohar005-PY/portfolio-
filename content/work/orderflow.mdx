@@ -1,0 +1,188 @@
+---
+slug: orderflow
+index: "01"
+title: "OrderFlow"
+subtitle: "Order and payment backend with transactional outbox, idempotency, and RabbitMQ retry/DLQ topology"
+summary: "A modular FastAPI backend using PostgreSQL transactions, a transactional outbox, dual deduplication, and RabbitMQ retry/DLQ queues."
+status: "ci-validated"
+statusLabel: "Load-tested locally"
+statusNote: "Tested with Pytest, GitHub Actions CI, and local Locust scripts against PostgreSQL, RabbitMQ, and Redis using mock_gateway.py."
+projectType: "Backend Systems Project"
+role: "Sole Student Developer"
+layers: ["messaging", "api"]
+stack: ["Python", "FastAPI", "PostgreSQL", "RabbitMQ", "Redis", "SQLAlchemy", "Alembic", "Locust", "Docker Compose"]
+primaryPersistence: "PostgreSQL (11 Alembic migrations) + Redis cache/readiness"
+reliabilityMechanism: "Transactional outbox, unique idempotency keys, HMAC webhooks, retry TTL + DLQ"
+testsSummary: "18 Pytest modules + 3 load/throughput scripts + GitHub Actions CI"
+repoUrl: "https://github.com/Manohar005-PY/OrderFlow"
+labAnchors:
+  - id: "exp-02"
+    label: "Trace outbox, HMAC & DLQ"
+    href: "/lab#exp-02"
+  - id: "exp-03"
+    label: "Fire idempotency burst"
+    href: "/lab#exp-03"
+keyMetrics:
+  - label: "Payment idempotency (Locust)"
+    value: "1,718 → 1"
+    context: "100 concurrent users, 4 API workers, 30s local run: 1 payment row created"
+  - label: "Inventory reservation (Locust)"
+    value: "33 / 99 of 100"
+    context: "50 users, 30s local run: final reserved_quantity=99 from quantity=100"
+  - label: "Outbox publish throughput"
+    value: "~244.69 /s"
+    context: "1,000 committed outbox events drained to pending=0 (messaging script)"
+  - label: "Consumer deduplication"
+    value: "2,000 → 1,000"
+    context: "Duplicate RabbitMQ deliveries produced 1,000 handler effects & rows"
+diagramId: "orderflow"
+toc:
+  - id: "overview"
+    label: "Overview"
+  - id: "problem"
+    label: "Problem statement"
+  - id: "architecture"
+    label: "Architecture & messaging"
+  - id: "database"
+    label: "Database & dual deduplication"
+  - id: "verification"
+    label: "Load tests & verification"
+  - id: "tradeoffs"
+    label: "Tradeoffs & limitations"
+  - id: "future"
+    label: "Future improvements"
+resumeBullets:
+  - "Designed service-layer database transactions and a transactional outbox to publish order and payment events reliably through RabbitMQ."
+  - "Built idempotent payment processing with HMAC webhook signature verification, dual deduplication (webhook_events & processed_events), 5s retry queues, and DLQ handling."
+  - "Verified locally with Locust (4 workers, 100 users): 1,718 same-key requests created exactly 1 payment row; 1,000 outbox events drained at ~244.69 events/s."
+  - "Managed schema evolution across 11 Alembic migrations, SQLAlchemy data access, 18 Pytest modules, and GitHub Actions CI."
+layoutVariant: "asymmetric-split"
+featuredOrder: 1
+---
+
+<section id="overview">
+
+## Overview
+
+OrderFlow explores what happens when an order-and-payment API has to remain consistent across PostgreSQL, an external webhook boundary, a transient Redis cache, and an at-least-once RabbitMQ message broker. Rather than stopping at CRUD endpoints, the codebase isolates state transitions inside service-layer transactions and pairs every state mutation with durable event tracking.
+
+**Scope:** OrderFlow is validated locally and in GitHub Actions CI. Payment settlement runs through `app/gateway/payment_gateway.py` with `mock_gateway.py` and `StripeStyleWebhookVerifier` — no real money is processed.
+
+</section>
+
+<section id="problem">
+
+## Problem statement
+
+Naive payment backends fail in predictable ways under concurrency and partial outages:
+
+- **Dual-write gaps:** Writing an order/payment row to PostgreSQL and publishing straight to RabbitMQ risks losing events if the broker is down or the process crashes between the two calls.
+- **Duplicate client charges:** Retried HTTP requests after network timeouts can insert duplicate payment rows if uniqueness is checked only in application code.
+- **Replayed webhooks and redeliveries:** Providers retry webhooks, and brokers deliver at least once; treating either as exactly-once causes repeated business side effects.
+- **Trusting client payloads:** Accepting payment amounts or statuses directly from the client opens tampering bugs.
+
+</section>
+
+<section id="architecture">
+
+## Architecture & messaging
+
+OrderFlow separates synchronous API validation (`app/api/v1/routes/`) from application orchestration (`app/application/services/`), domain services (`app/services/`), repositories (`app/repositories/`), and two standalone background workers (`app/workers/outbox_worker.py` and `app/workers/payment_consumer.py`).
+
+<DiagramEmbed id="orderflow" />
+
+### Requirements & design decisions
+
+- **PostgreSQL is authoritative; Redis is optional optimization.** Readiness checks (`GET /health/ready`) inspect PostgreSQL, RabbitMQ, and Redis with bounded timeouts and return `503` with per-dependency status when dependencies degrade, instead of hanging indefinitely.
+- **Server-derived payment truth.** Payment amounts are read from the persisted order (`Numeric(10, 2)`), never client request bodies.
+- **Consistent error envelope.** Domain, validation, HTTP, and unexpected exceptions return `{ "error", "message", "request_id" }` without exposing tracebacks.
+- **Durable RabbitMQ topology (`app/messaging/topology.py`):**
+  - Primary direct exchange `orderflow.events` -> durable queue `orderflow.payment.events` (routing keys `PaymentSucceeded`, `PaymentFailed`).
+  - Retry direct exchange `orderflow.payment.retry` -> retry queues `orderflow.payment.succeeded.retry.queue` and `orderflow.payment.failed.retry.queue` configured with `x-message-ttl: 5000` (5 seconds) dead-lettering back to `orderflow.events`.
+  - Dead-letter exchange `orderflow.payment.dlq` -> durable queue `orderflow.payment.dlq.queue` (routing key `payment-event`).
+
+</section>
+
+<section id="database">
+
+## Database & dual deduplication
+
+Schema evolution is tracked across **11 Alembic migrations** (`users`, `roles`, `products`, `inventory`, `orders`, `payments`, `idempotency_key`, `outbox_events`, `processed_events`, and `webhook_events`).
+
+<SpecTable
+  caption="Core consistency tables in app/models/"
+  headers={["Table", "Key constraint / column", "Boundary protected"]}
+  rows={[
+    ["payments", "idempotency_key VARCHAR(255) UNIQUE; amount NUMERIC(10,2)", "Prevents duplicate charges under concurrent same-key POST requests; mismatched payload reuse returns conflict."],
+    ["outbox_events", "event_type, aggregate_type, aggregate_id, payload, published_at NULL", "Commits atomically inside the same PostgreSQL transaction as order/payment changes."],
+    ["webhook_events", "UNIQUE(provider, event_id)", "External boundary: deduplicates repeated provider webhook callbacks after HMAC check."],
+    ["processed_events", "UNIQUE(event_id, consumer_name)", "Internal boundary: ensures at-least-once RabbitMQ deliveries apply business effects once per consumer."]
+  ]}
+/>
+
+### Webhook verification before parsing
+
+The webhook route reads the exact raw request bytes and delegates to `StripeStyleWebhookVerifier`. It parses `Stripe-Signature`, validates timestamp tolerance against replay attacks, computes HMAC-SHA256 over `timestamp + "." + raw_body`, and parses event payloads only after verification passes.
+
+<Callout tone="blue" title="Why two deduplication tables?">
+Keeping <code>webhook_events</code> separate from <code>processed_events</code> prevents external provider event IDs from colliding with internal RabbitMQ consumer names and makes retry/audit boundaries explicit.
+</Callout>
+
+</section>
+
+<section id="verification">
+
+## Load tests & verification
+
+The repository includes **18 Pytest modules** covering authentication, RBAC, inventory row-lock concurrency, orders, payment idempotency, compensation, webhook duplication, outbox atomicity, consumer deduplication, retry/DLQ handoff, health probes, and request IDs. GitHub Actions CI runs migrations and `pytest` against live PostgreSQL, RabbitMQ, and Redis containers.
+
+Three load scripts live under `tests/load/` (`locustfile.py`, `outbox_throughput.py`, `consumer_throughput.py`). Results below were measured locally against **four API workers**:
+
+<MetricLedger
+  caption="Local test results — OrderFlow README (4 API workers, Docker Compose)"
+  items={[
+    { label: "Payment idempotency (Locust)", value: "1,718 → 1", note: "100 users, 30s, shared idempotency key → 1 payment row in PostgreSQL." },
+    { label: "Inventory reservation (Locust)", value: "33 / 99 of 100", note: "50 users, 30s, qty=3 each → final reserved_quantity=99 from quantity=100 (no oversell)." },
+    { label: "Outbox publisher script", value: "1,000 @ ~244.69/s", note: "1,000 committed outbox rows published to RabbitMQ with pending=0." },
+    { label: "Duplicate consumer script", value: "2,000 → 1,000", note: "2,000 deliveries incl. duplicates → 1,000 handler effects & processed_events rows." },
+    { label: "Broker outage & drain", value: "0 unpublished", note: "RabbitMQ stopped while events committed; drained to remaining_unpublished=0 after recovery." }
+  ]}
+/>
+
+### Engineering challenges solved
+
+- **Container DNS vs host `.env`:** Compose configures services using internal Docker DNS names (`postgres`, `rabbitmq`, `redis`) with healthchecks and a one-shot `migrate` service so workers do not race schema creation.
+- **Ack ordering in consumers:** Messages are acknowledged only after DB processing succeeds or after a confirmed retry/DLQ handoff, avoiding silent drops during worker restarts.
+
+</section>
+
+<section id="tradeoffs">
+
+## Tradeoffs & limitations
+
+- **At-least-once delivery over distributed 2PC:** Two-phase commit adds latency and coupling across PostgreSQL and RabbitMQ. Choosing transactional outbox + `processed_events` trades brief eventual consistency for operational simplicity and outage resilience.
+- **Fixed 5-second retry TTL:** `x-message-ttl: 5000` keeps the topology clear and predictable, though production systems often layer stepped exponential backoff queues or jittered delays.
+- **Local single-node benchmark scope:** All Locust and throughput metrics were captured locally, not across multi-AZ managed brokers or high-latency WAN links.
+- **Mocked provider gateway:** Payment integration uses `mock_gateway.py` and `StripeStyleWebhookVerifier`; live Stripe/Razorpay network failure modes (partial captures, disputes, API outages) are not exercised.
+
+</section>
+
+<section id="future">
+
+## Future improvements
+
+- Stepped retry delay tiers with jitter before DLQ escalation.
+- OpenTelemetry trace propagation linking HTTP `request_id`, `outbox_events`, and consumer spans.
+- Operational metrics export (outbox lag age, DLQ depth alerts, retry counts).
+- Automated dead-letter inspection and controlled redrive CLI command.
+
+</section>
+
+<LabBridge
+  title="Explore OrderFlow failure modes interactively"
+  description="Test HMAC tampering, stop RabbitMQ mid-flight, trigger 5s retry queues and DLQ routing, or fire concurrent same-key payment bursts inside browser simulations."
+  links={[
+    { label: "Exp 02: Outbox, HMAC & DLQ", href: "/lab#exp-02" },
+    { label: "Exp 03: Idempotency Burst", href: "/lab#exp-03" }
+  ]}
+/>

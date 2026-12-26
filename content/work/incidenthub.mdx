@@ -1,0 +1,155 @@
+---
+slug: incidenthub
+index: "04"
+title: "IncidentHub"
+subtitle: "Java 21 & Spring Boot REST API with explicit status transitions, Flyway migrations, and JPA optimistic locking"
+summary: "A strongly typed Spring Boot service demonstrating clean DTO boundaries, validated pagination/sorting, explicit lifecycle state guards, 409 optimistic locking, and Testcontainers integration tests."
+status: "rest-api"
+statusLabel: "REST API"
+statusNote: "Backend engineering project exploring Java 21, Spring Boot 4.1.1, Spring Data JPA, Flyway, and PostgreSQL Testcontainers."
+projectType: "Backend REST API Project"
+role: "Sole Student Developer"
+layers: ["api"]
+stack: ["Java 21", "Spring Boot", "Spring Data JPA", "PostgreSQL", "Flyway", "Maven", "JUnit", "Testcontainers"]
+primaryPersistence: "PostgreSQL (5 Flyway SQL migrations, Hibernate schema validate)"
+reliabilityMechanism: "Explicit lifecycle state graph + JPA @Version optimistic locking (409 Conflict)"
+testsSummary: "JUnit unit/MVC tests + PostgreSQL Testcontainers integration test"
+repoUrl: "https://github.com/Manohar005-PY/IncidentHub"
+labAnchors:
+  - id: "exp-04"
+    label: "Trigger @Version 409 conflict"
+    href: "/lab#exp-04"
+keyMetrics: []
+diagramId: "incidenthub"
+toc:
+  - id: "overview"
+    label: "Overview"
+  - id: "problem"
+    label: "Problem statement"
+  - id: "api-contract"
+    label: "API contract & state graph"
+  - id: "concurrency"
+    label: "Optimistic locking & Flyway"
+  - id: "verification"
+    label: "Tests & notes"
+  - id: "tradeoffs"
+    label: "Tradeoffs & limitations"
+  - id: "future"
+    label: "Future improvements"
+resumeBullets:
+  - "Developed Java 21 / Spring Boot REST APIs for incident creation, lookup, paginated filtering, and explicit lifecycle status transitions."
+  - "Added Jakarta Bean Validation, centralized GlobalExceptionHandler mapping, transactional service operations, and Flyway-managed PostgreSQL migrations (V1–V5)."
+  - "Protected concurrent updates with JPA @Version optimistic locking (mapped to 409 Conflict) while omitting internal version fields from public response DTOs."
+  - "Verified controller, service, security, and PostgreSQL persistence behavior with JUnit and Testcontainers."
+layoutVariant: "contract-sheet"
+featuredOrder: 4
+---
+
+<section id="overview">
+
+## Overview
+
+IncidentHub is a **Java 21 / Spring Boot 4.1.1** REST API exploring backend engineering discipline outside Python: strict schema validation via Flyway + Hibernate `validate` mode, explicit domain state transitions, DTO decoupling that hides persistence internals, and optimistic locking to catch lost updates under concurrent writes.
+
+</section>
+
+<section id="problem">
+
+## Problem statement
+
+Even a focused incident tracker exposes classic backend failure modes:
+
+- **Silent lost updates:** Two on-call operators reading the same `OPEN` incident and updating its status can overwrite each other without concurrency detection.
+- **Invalid workflow jumps:** Allowing arbitrary `PATCH` strings lets incidents jump from `OPEN` straight to `RESOLVED` without acknowledgement or investigation.
+- **Unbounded list queries & injection:** Missing pagination caps or unvalidated `sortBy` strings create slow queries or framework errors.
+- **Leaking persistence internals:** Returning JPA entities directly exposes internal locking columns (`version`) and couples API contracts to database layout.
+
+</section>
+
+<section id="api-contract">
+
+## API contract & state graph
+
+<DiagramEmbed id="incidenthub" />
+
+### Endpoints (`IncidentController.java` & `HealthController.java`)
+
+<SpecTable
+  caption="IncidentHub HTTP endpoints"
+  headers={["Route", "Behavior", "Error mapping"]}
+  rows={[
+    ["GET /api/health", "Returns { status: \"UP\", application: \"IncidentHub API\" }", "—"],
+    ["POST /api/incidents", "Validates title (non-blank, <=255) & severity (LOW|MEDIUM|HIGH|CRITICAL); returns 201 + Location header", "400 Bad Request"],
+    ["GET /api/incidents/{id}", "Returns IncidentResponse DTO (omits internal version field)", "404 Not Found"],
+    ["PATCH /api/incidents/{id}/status", "Enforces OPEN -> ACKNOWLEDGED -> INVESTIGATING -> RESOLVED -> OPEN", "400 invalid jump · 404 missing · 409 stale lock"],
+    ["GET /api/incidents", "Case-insensitive severity/status filters, page >= 0, size 1–100, allowlisted sortBy, direction ASC|DESC (desc id tie-breaker)", "400 invalid query param"]
+  ]}
+/>
+
+### Centralized error shape
+
+`GlobalExceptionHandler` maps domain exceptions (`InvalidStatusTransitionException`, `InvalidIncidentQueryException`, `IncidentNotFoundException`, optimistic-locking conflicts) to predictable HTTP status codes (`400`, `404`, `409`) with consistent `{ "message": "..." }` JSON payloads.
+
+</section>
+
+<section id="concurrency">
+
+## Optimistic locking & Flyway
+
+Rather than letting Hibernate auto-generate tables, **5 Flyway SQL migrations** (`src/main/resources/db/migration/`) own the schema while Hibernate runs in `validate` mode:
+
+- `V1__create_incidents_table.sql` — Base `incidents` table.
+- `V2__add_version_to_incidents.sql` — Adds `version` column for `@Version` optimistic locking.
+- `V3__add_incident_timestamps_and_indexes.sql` — Audit timestamps and query indexes.
+- `V4__createdindex.sql` — Additional indexing migration.
+- `V5__create_users_table.sql` — Adds `app_users` persistence supporting Spring Security (`AuthController`, `AppUserDetailsService`).
+
+In `Incident.java`, `@Version private Long version;` instructs JPA to check the row version on every `UPDATE`. Because `IncidentResponse` omits `version`, clients stay insulated from persistence mechanics while conflicting writes inside concurrent transactions cleanly surface as `409 Conflict`.
+
+</section>
+
+<section id="verification">
+
+## Tests & notes
+
+Tests split cleanly between fast isolated unit/MVC tests and real PostgreSQL persistence verification:
+
+- `IncidentControllerTest.java` & `AuthControllerTest.java` — Request validation, status codes, query parameter rejection, registration errors.
+- `IncidentServiceTest.java`, `AuthServiceTest.java`, `AppUserDetailsServiceTest.java` — Transition rules, duplicate email handling, UTF-8 byte checks, role mapping.
+- `IncidentIntegrationTest.java` — Spins up real PostgreSQL via **Testcontainers** to verify Flyway migrations and JPA behavior against an actual database engine.
+
+<Callout tone="amber" title="Documentation note">
+An older paragraph in <code>README.md</code> states that sort direction is not configurable. In <code>IncidentController.java</code> (line 81), the <code>direction</code> query parameter (default <code>desc</code>, accepting <code>ASC</code>/<code>DESC</code> with a descending <code>id</code> tie-breaker) is implemented and active.
+</Callout>
+
+</section>
+
+<section id="tradeoffs">
+
+## Tradeoffs & limitations
+
+- **Optimistic locking vs pessimistic `SELECT ... FOR UPDATE`:** Optimistic locking avoids holding row locks across read/think cycles when conflicts are occasional, trading off a retry on `409 Conflict` when two operators submit concurrently.
+- **No exposed `ETag` / `If-Match` yet:** Because `version` is omitted from `IncidentResponse` and write DTOs, conflict detection currently protects concurrent in-flight DB transactions rather than full client read-modify-write stale tabs across seconds of human pause.
+- **No Docker Compose for one-command local startup:** Local runs expect JDK 21, Maven, and PostgreSQL (though tests bootstrap PostgreSQL automatically via Testcontainers).
+- **Allowlist includes `version` sort key:** `ALLOWED_SORT_FEILDS` currently permits sorting by `version` even though `version` is omitted from the response DTO — a small refinement opportunity to tighten API consistency.
+
+</section>
+
+<section id="future">
+
+## Future improvements
+
+- Expose opaque `ETag` / `If-Match` HTTP headers mapped cleanly to internal `@Version` for full cross-request lost-update protection.
+- Add an audit trail table recording who triggered each status transition and when.
+- Ship a `docker-compose.yml` alongside Testcontainers and align the outdated README paragraph with `IncidentController.java`.
+- Remove internal `version` from `ALLOWED_SORT_FEILDS`.
+
+</section>
+
+<LabBridge
+  title="Race Operator A vs Operator B against @Version"
+  description="Step through OPEN -> ACKNOWLEDGED -> INVESTIGATING -> RESOLVED -> OPEN, attempt illegal jumps (400), trigger concurrent stale writes (409 Conflict), and test the GET /api/incidents query allowlist."
+  links={[
+    { label: "Exp 04: IncidentHub @Version Lab", href: "/lab#exp-04" }
+  ]}
+/>

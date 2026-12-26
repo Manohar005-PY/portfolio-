@@ -1,0 +1,405 @@
+@import "tailwindcss";
+
+:root {
+  /* === Locked Signal Studio Palette === */
+  --surface-canvas: #ffffff;
+  --surface-silver: #f4f4f5;
+  --surface-soft: #fafafa;
+  --border-line: #e4e4e7;
+  --border-strong: #d4d4d8;
+
+  /* === Light Inks === */
+  --ink-primary: #09090b;
+  --ink-secondary: #3f3f46;
+  --ink-muted: #52525b;
+
+  /* === Rationed Semantic Signals (Light) === */
+  --signal-vermilion: #c92a0f;
+  --signal-vermilion-hover: #ad230c;
+  --state-ok: #0b6e4f;
+  --state-ok-soft: #e6f4ef;
+  --state-amber: #8a5300;
+  --state-amber-soft: #fdf3e3;
+  --state-err-soft: #fdebe8;
+
+  /* === Anodized Obsidian Instrument & Dark Surfaces === */
+  --obsidian-bg: #09090b;
+  --obsidian-stage: #141418;
+  --obsidian-elev: #1c1c22;
+  --obsidian-line: #27272a;
+  --obsidian-line-strong: #3f3f46;
+  --obsidian-ink: #fafafa;
+  --obsidian-muted: #a1a1aa;
+  --vermilion-bright: #ff5c3a;
+  --emerald-bright: #22c55e;
+  --amber-bright: #f59e0b;
+
+  /* === Print === */
+  --print-bg: #ffffff;
+  --print-ink: #111111;
+  --print-muted: #444444;
+  --print-line: #d4d4d8;
+
+  /* === Layout === */
+  --container-max: 1320px;
+  --container-pad: clamp(1rem, 2.5vw, 2rem);
+  --header-height: 60px;
+  --section-space: clamp(3rem, 6vw, 5rem);
+
+  /* === Motion === */
+  --ease-commutator: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@theme inline {
+  --color-canvas: var(--surface-canvas);
+  --color-silver: var(--surface-silver);
+  --color-soft: var(--surface-soft);
+  --color-line: var(--border-line);
+  --color-line-strong: var(--border-strong);
+
+  --color-ink: var(--ink-primary);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-ink-muted: var(--ink-muted);
+
+  --color-signal: var(--signal-vermilion);
+  --color-signal-hover: var(--signal-vermilion-hover);
+  --color-ok: var(--state-ok);
+  --color-ok-soft: var(--state-ok-soft);
+  --color-warn: var(--state-amber);
+  --color-warn-soft: var(--state-amber-soft);
+  --color-err-soft: var(--state-err-soft);
+
+  --color-obsidian: var(--obsidian-bg);
+  --color-stage: var(--obsidian-stage);
+  --color-stage-elev: var(--obsidian-elev);
+  --color-stage-line: var(--obsidian-line);
+  --color-stage-line-strong: var(--obsidian-line-strong);
+  --color-stage-ink: var(--obsidian-ink);
+  --color-stage-muted: var(--obsidian-muted);
+  --color-signal-bright: var(--vermilion-bright);
+  --color-ok-bright: var(--emerald-bright);
+  --color-warn-bright: var(--amber-bright);
+
+  --font-display: var(--font-space-grotesk), "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-space-grotesk), "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-body: var(--font-inter), "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+html {
+  background-color: var(--surface-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-body);
+  overflow-x: clip;
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+body {
+  background-color: var(--surface-canvas);
+  color: var(--ink-primary);
+  overflow-x: clip;
+  min-height: 100svh;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+.display-type {
+  font-family: var(--font-display);
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+
+h3,
+h4 {
+  font-family: var(--font-heading);
+  min-width: 0;
+}
+
+::selection {
+  background-color: var(--ink-primary);
+  color: var(--surface-canvas);
+}
+
+:where(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--signal-vermilion);
+  outline-offset: 2px;
+}
+
+.dark-zone :where(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible,
+.plate-chamber :where(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible,
+.commutator-plate :where(a, button, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--vermilion-bright);
+  outline-offset: 2px;
+}
+
+.skip-link {
+  position: fixed;
+  top: -120px;
+  left: 0.75rem;
+  z-index: 100;
+  border-radius: 2px;
+  background-color: var(--ink-primary);
+  color: var(--surface-canvas);
+  padding: 0.5rem 0.9rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip-link:focus-visible {
+  top: 0.5rem;
+}
+
+.atlas-container {
+  width: 100%;
+  max-width: var(--container-max);
+  margin-inline: auto;
+  padding-inline: var(--container-pad);
+}
+
+/* Single sculptural anodized shadow reserved ONLY for the hero Commutator plate */
+.commutator-plate {
+  background-color: var(--obsidian-bg);
+  border: 1px solid var(--obsidian-line);
+  border-radius: 16px;
+  box-shadow: 0 32px 64px -24px rgb(9 9 11 / 0.24);
+}
+
+/* Inner-page engineering plates */
+.plate-chamber {
+  background-color: var(--obsidian-bg);
+  color: var(--obsidian-ink);
+  border: 1px solid var(--obsidian-line);
+  border-radius: 0;
+  overflow: hidden;
+}
+
+.spec-grid-dark {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Keyframes for Commutator living schematics */
+@keyframes pulseFlow {
+  0% { stroke-dashoffset: 36; opacity: 0.35; }
+  50% { opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 0.35; }
+}
+
+@keyframes beaconPulse {
+  0%, 100% { opacity: 0.9; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(1.45); }
+}
+
+@keyframes atlasDashFlow {
+  to { stroke-dashoffset: -28; }
+}
+
+.atlas-dash-animated {
+  stroke-dasharray: 6 8;
+}
+
+.commutator-flow {
+  stroke-dasharray: 8 10;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .atlas-dash-animated {
+    animation: atlasDashFlow 2.2s linear infinite;
+  }
+  .commutator-flow {
+    animation: pulseFlow 2.4s linear infinite;
+  }
+  .commutator-beacon {
+    transform-origin: center;
+    transform-box: fill-box;
+    animation: beaconPulse 2.2s ease-in-out infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (pointer: coarse) {
+  .touch-target {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* MDX prose on subpages */
+.atlas-prose {
+  font-family: var(--font-body);
+  font-size: 0.96875rem;
+  line-height: 1.7;
+  color: var(--ink-secondary);
+}
+
+.atlas-prose > * + * {
+  margin-top: 1.1rem;
+}
+
+.atlas-prose h2 {
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 2.2vw, 1.95rem);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+  color: var(--ink-primary);
+  margin-top: 2.75rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--ink-primary);
+  scroll-margin-top: calc(var(--header-height) + 1.5rem);
+}
+
+.atlas-prose h3 {
+  font-family: var(--font-heading);
+  font-size: 1.1rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--ink-primary);
+  margin-top: 1.75rem;
+}
+
+.atlas-prose p {
+  max-width: 68ch;
+}
+
+.atlas-prose ul,
+.atlas-prose ol {
+  max-width: 68ch;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.atlas-prose ul {
+  list-style: square;
+}
+
+.atlas-prose ol {
+  list-style: decimal;
+}
+
+.atlas-prose li::marker {
+  color: var(--signal-vermilion);
+}
+
+.atlas-prose a {
+  color: var(--ink-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+}
+
+.atlas-prose a:hover {
+  color: var(--signal-vermilion);
+  text-decoration-color: var(--signal-vermilion);
+}
+
+.atlas-prose code:not(pre code) {
+  font-family: var(--font-mono);
+  font-size: 0.83em;
+  background-color: var(--surface-silver);
+  border: 1px solid var(--border-line);
+  border-radius: 2px;
+  padding: 0.08rem 0.32rem;
+  color: var(--ink-primary);
+}
+
+.atlas-prose pre {
+  background-color: var(--obsidian-bg);
+  color: var(--obsidian-ink);
+  border: 1px solid var(--obsidian-line);
+  border-radius: 0;
+  padding: 1rem 1.2rem;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  line-height: 1.62;
+}
+
+.atlas-prose strong {
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+/* Printable 1-page Resume Summary */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm 14mm;
+  }
+
+  html,
+  body {
+    background: var(--print-bg) !important;
+    color: var(--print-ink) !important;
+    font-size: 9.5pt !important;
+    line-height: 1.35 !important;
+  }
+
+  header,
+  footer,
+  .no-print,
+  .skip-link {
+    display: none !important;
+  }
+
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .atlas-container {
+    max-width: 100% !important;
+    padding: 0 !important;
+  }
+
+  #resume {
+    border: 0 !important;
+    background: var(--print-bg) !important;
+    color: var(--print-ink) !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  #resume .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  #resume a {
+    color: var(--print-ink) !important;
+    text-decoration: underline !important;
+  }
+
+  #resume .print-muted {
+    color: var(--print-muted) !important;
+  }
+
+  #resume .print-rule {
+    border-color: var(--print-line) !important;
+  }
+}
